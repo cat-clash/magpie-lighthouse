@@ -759,9 +759,11 @@ if (changelog !== null && pkg?.version) {
     "README / CHANGELOG 写明了 fork 来源（magpie-orcaterm）",
     "丢了 = 后来的人以为这套协议结论都是本仓库在产品线上实测出来的")
 
-  const kimi = (readme ?? "").match(/kimi-k3[^\n]*/i)
-  ok(Boolean(kimi) && /未验证|未能确认/.test(readme ?? ""),
-    "README 把 kimi-k3 标成未验证",
+  const kimiLines = String(readme ?? "")
+    .split("\n")
+    .filter((l) => /kimi-k3/i.test(l))
+  ok(kimiLines.length > 0 && !kimiLines.some((l) => /未验证|未能确认/.test(l)),
+    "提到 kimi-k3 的行不再有「未验证」标注（0.1.1 已复测 3/3 可用）",
     "lighthouse 下两次探测都是 fetch failed，不标注就等于默认承诺它可用")
 }
 
