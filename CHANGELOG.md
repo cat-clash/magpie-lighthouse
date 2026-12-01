@@ -1,0 +1,64 @@
+# 变更历史
+
+本仓库从 `magpie-orcaterm` 0.4.4 fork 出来，版本号重新从 `0.1.0` 起。
+0.2.0–0.4.4 的历史（协议考古、SSE 三套正文、429 信封、直连传输的来龙去脉）在
+<https://github.com/cat-clash/magpie-orcaterm/blob/main/CHANGELOG.md>，本仓库不复制 ——
+那些结论是在 `name=orcaterm` 下得到的，搬过来当成本仓库的实测记录会误导人。
+
+---
+
+## 0.1.0 — 2026-12-02
+
+**从 magpie-orcaterm 0.4.4 fork。改的是产品线 name 与身份，协议层未变。**
+
+背景：腾讯云的 AI 对话后端是**多产品共用**的一个端点 ——
+`POST https://lightai.cloud.tencent.com/assistant/chat?name=<产品线>&mode=0&csrfCode=<djb2(skey)>&sseresume=true`。
+`name=orcaterm` 是遨驰终端，`name=lighthouse` 是轻量应用服务器（实测返回真实 SSE 正文）。
+鉴权、请求体、SSE 帧、模型目录（`TokenHub/*` + `Hunyuan3/*`）两边一致，所以这是一次
+**身份改造**，不是重写协议。
+
+### 改了什么
+
+- **产品线参数**：`CHAT_URL` 的 `name=orcaterm` → `name=lighthouse`；
+  `newConversationId()` 的后缀 `-orcaterm` → `-lighthouse`（后缀与 `name=` 必须指向同一产品线，
+  服务端靠它归集会话配额与风控）。
+- **身份**：npm 包名 `magpie-lighthouse`；provider id `lighthouse`；
+  卡片显示名「腾讯云 Lighthouse AI TENCENT」；入口导出函数 `LighthouseAuthPlugin`。
+- **环境变量前缀**：`ORCATERM_*` → `LIGHTHOUSE_*`（共 10 个：`TOOLS_BRIDGE` / `MIN_INTERVAL_MS` /
+  `REFRESH_LEAD_MS` / `TRANSPORT` / `DIRECT_FETCH` / `CONTEXT_TOKENS` / `LOGIN_MODE` /
+  `STATE_DIR` / `TRIM_CHARS` / `DEBUG_FILE`）。
+- **运行时状态目录**：`~/.magpie-orcaterm` → `~/.magpie-lighthouse`（传输偏好、DNS 缓存、
+  隔离浏览器 profile 都在这里，两个插件同时装时互不覆盖）。
+- **账号身份**：`uid` 前缀 `uin:<uin>` → `lighthouse:uin:<uin>`；账号展示名 `OrcaTerm·…` →
+  `Lighthouse AI·…`。理由是 `uid` 是宿主认账号的主键：两个插件共用一个控制台账号时，
+  同前缀会让它们互相盖掉。
+- **错误前缀**：`OrcaTerm:` → `Lighthouse AI:`（两个前缀都认，不会叠成两串）。
+- **占位 apiKey**：`"orcaterm"` → `"lighthouse"`（上游不读它，但宿主契约要求非空）。
+- **文档**：`README.md` / `registry-entry.json` 按 lighthouse 重写；`CHANGELOG.md` 重写；
+  **删除 `SPEC.md` 与 `INTEGRATION.md`** —— 那两份是 orcaterm 时期的设计文档，
+  留着会被当成当前产品线的结论。源码注释里的 `SPEC §n` 引用保留为出处编号，README 第 11 节说明了这一点。
+- **自检**：`scripts/check.mjs` 的 provider id / 包名 / env 前缀 / registry providers 断言同步；
+  原来那段「五个参考反代仓库清单」（`lyp0709` / `hey7195` / `ZFXing-lite` / `JoneMini` / `hg1048596-pixel`）
+  删掉 —— 那是 orcaterm 时期对别的产品线做考古的索引，本仓库没沿用它们的代码；
+  改为两条真正影响用户的断言：**fork 来源写明没有**、**`kimi-k3` 的「未验证」标注在不在**。
+
+### 刻意没改（并说明原因）
+
+- **`x-orcaterm-*` 响应头名**（`X-OrcaTerm-Action` / `-Bridge` / `-Unsupported-Tools`）：
+  它读的是上游回的 `x-orcaterm-action`，是共用后端的头名，不是本插件标识。改名要同步
+  `src/wire.mjs`、`src/hooks/loader.mjs` 与一批测试，收益为零（客户端本来就靠这两个名字兼容）。
+- **`csrfCode` 算法、SSE 三套正文解析、错误信封判定、图片/`files[]` 信封、节流与直连传输**：
+  协议层原样沿用。
+- **额度 / OAuth 换票域名**（`api.orcaterm.cloud.tencent.com` / `orcaterm.com`）：
+  lighthouse 是否有自己的产品域名未实测，猜一个只会让额度静默不可用。
+- **模型表 9 条**：模型目录两边一致，删条要同步改 `check.mjs` 的「模型数 = 9」硬断言，
+  不如不动；可用性差异写在 README 里。
+
+### 实测（本仓库）
+
+- `node --test --test-force-exit`：225 / 225 通过。
+- `node scripts/check.mjs`：全部通过。
+- 入口自检：`LighthouseAuthPlugin` 返回 `auth.provider = lighthouse`，`provider.models()` 9 条。
+- **`name=lighthouse` 下的模型可用性**（fork 时的探测，详见 README 第 2 节）：8 个确认出字
+  （deepseek-v4-flash / v4.1-flash / v4-pro、glm-5.3 / glm-5.3-flash / glm-5.2、hy3、hy4-preview）；
+  **`kimi-k3` 两次探测都是 `fetch failed`，未验证，可能不可用**。
