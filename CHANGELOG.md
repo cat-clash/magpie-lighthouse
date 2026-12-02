@@ -1,3 +1,31 @@
+## 0.2.0 — 2026-12-02
+
+**新增：四个产品线入口（agent 维度）**
+
+对照实验推翻了一个旧判断：`服务繁忙` 是「查不到 agent」的通用回答（瞎编的名字也这么答），
+不能当「产品线存在但未激活」的证据。据此重扫 92 个候选名，确认 lightai 后端只有 4 个可用 agent：
+
+| `name=` | 产品 | 实测 |
+|---|---|---|
+| `lighthouse` | 轻量应用服务器（主产品线） | 真实正文 |
+| `orcaterm` | 遨驰终端 | 真实正文 |
+| `cvm` | 云服务器 | 真实正文 |
+| `ssl` | SSL 证书 | 真实正文 |
+
+用法（经 magpie 网关）：模型 id 加 agent 前缀 `lighthouse/cvm/kimi-k3` / `lighthouse/ssl/glm-5.3` / `lighthouse/orcaterm/hy3`；
+缺省仍是 `lighthouse`。⚠ 网关按 provider/model 切分，裸前缀 `cvm/kimi-k3` 会被当成 provider `cvm` 拒绝；
+直连插件才认裸前缀。
+会话 id 尾缀随 agent 变；额度是账号级单池（4 入口共享 1000 次/月），切入口不省额度，
+但限流撞墙时换入口能立刻再打。
+
+实现要点：
+
+- `context.mjs` 新增 `AGENTS` / `DEFAULT_AGENT` / `splitAgentModel()` / `agentFor()` / `chatUrlFor()`
+- `loader.mjs` 的 agent 从**原始** model 解析（`prepareChat` 会剥掉前缀，顺序反了就永远命中默认）
+- 会话按 `<账号>:<agent>:<session>` 分桶，不同入口不串上下文
+- `LIGHTHOUSE_AGENT` 环境变量全局覆盖（README 6.5 节 + 第 7 节表格）
+- mock 端到端验证：4 个前缀各自路由到正确的 `name=`、`cid` 尾缀、归一模型 id
+
 ## 0.1.1 — 2026-12-02
 
 **`kimi-k3` 澄清：不是不可用，是连接层抖动**

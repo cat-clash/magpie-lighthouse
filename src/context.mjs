@@ -28,6 +28,7 @@ export const BASE_V1 = "https://lightai.cloud.tencent.com/assistant"
 
 // ⚠ 参数一个都不能少：`csrfCode` 即使是空值也要带，`sseresume=true` 影响服务端会话恢复。
 // 只写 name+mode 是残缺的形状（INTEGRATION §1.1，来自 ref-dsh-proxy 的实测）。
+// 默认 agent 的请求形状；其他 agent 的 URL 用下面的 chatUrlFor(agent) 现生成。
 export const CHAT_URL =
   "https://lightai.cloud.tencent.com/assistant/chat?name=lighthouse&mode=0&csrfCode=&sseresume=true"
 
@@ -52,6 +53,63 @@ export const ICON = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53M
 // 上游没声明过默认模型，我们自己定一个最便宜的档；空 model 必须落到它，
 // 绝不能把空字符串发给上游（会回 `LLM() is not loaded`）。
 export const DEFAULT_MODEL = "TokenHub/deepseek-v4-flash"
+
+/**
+ * 可用的上游 agent（`name=` 参数）。实测于 2026-12-02（真实控制台 cookie）：
+ *   · 后端是**多产品共用**的（同一 `/assistant/chat`、同一套鉴权与模型目录）；
+ *   · 「服务繁忙」是「查不到 agent」的通用回答 —— 瞎编的名字也这么答（对照实验），
+ *     所以这张表只收录**拿到过真实正文**的 4 个，不做推测性扩充；
+ *   · 额度是账号级单池（`hunyuan_ai` 1000 次/月），四个入口共享，切换 agent 不省额度，
+ *     但限流（10 次/分）撞墙时换一个 agent 能立刻再打 —— 这是这张表的主要价值。
+ */
+export const AGENTS = Object.freeze(["lighthouse", "orcaterm", "cvm", "ssl"])
+
+/** 默认 agent：本插件的主产品线 */
+export const DEFAULT_AGENT = "lighthouse"
+
+/**
+ * 模型 id 前缀形式的 agent：`cvm/glm-5.3` → { agent: "cvm", id: "TokenHub/glm-5.3" }。
+ *
+ * 为什么做进模型 id 而不是独立的 provider：四个 agent 是**同一个后端、同一份账号凭据、
+ * 同一个额度池**，拆成四个 provider 只会让 magpie 卡片和登录态翻倍，没有任何隔离收益。
+ * 前缀缺省 = `DEFAULT_AGENT`（行为与 0.1.x 完全一致）。
+ *
+ * 识别规则（大小写不敏感）：第一段命中 AGENTS 且后面还有内容才算 agent 前缀 ——
+ * `lighthouse/TokenHub/glm-5.3`（magpie 路由带 provider 前缀）不会被误判成
+ * 「lighthouse agent 套 lighthouse agent」，因为第二段不是裸模型名时走原有归一。
+ */
+export function splitAgentModel(raw) {
+  const text = String(raw ?? "").trim()
+  if (!text) return { agent: "", id: "" }
+  const slash = text.indexOf("/")
+  if (slash <= 0) return { agent: "", id: text }
+  const head = text.slice(0, slash).toLowerCase()
+  if (!AGENTS.includes(head)) return { agent: "", id: text }
+  const rest = text.slice(slash + 1).trim()
+  // `lighthouse/TokenHub/glm-5.3`：第二段是具名空间（TokenHub/Hunyuan3），不是 agent 前缀
+  if (/^(tokenhub|hunyuan3)$/i.test(rest.split("/")[0] ?? "")) return { agent: "", id: text }
+  return { agent: head, id: rest }
+}
+
+/**
+ * 本次请求用哪个 agent。
+ *
+ * 优先级：**模型前缀**（`cvm/kimi-k3`）> `LIGHTHOUSE_AGENT`（全局覆盖）> DEFAULT_AGENT。
+ * 前缀是请求级的明确表达，比环境变量更具体 —— 具体的赢过全局的，和 CSS/配置的通用规则一致。
+ */
+export function agentFor(preSplit) {
+  const { agent } = splitAgentModel(preSplit)
+  if (agent) return agent
+  const envAgent = String(process.env.LIGHTHOUSE_AGENT ?? "").trim().toLowerCase()
+  if (envAgent && AGENTS.includes(envAgent)) return envAgent
+  return DEFAULT_AGENT
+}
+
+/** agent → 请求 URL（csrfCode 位留空，由 loader 填）。未知 agent 回退默认。 */
+export function chatUrlFor(agent = DEFAULT_AGENT) {
+  const a = AGENTS.includes(String(agent).toLowerCase()) ? String(agent).toLowerCase() : DEFAULT_AGENT
+  return `https://lightai.cloud.tencent.com/assistant/chat?name=${a}&mode=0&csrfCode=&sseresume=true`
+}
 
 /**
  * 实测确认「能收图」的模型（白名单）。
@@ -369,6 +427,7 @@ export function providerModels() {
  * 每次请求一个新 cid 是**有意**的：会话不靠 id 串（历史写成 transcript），
  * 复用 cid 反而会让上游把两段无关的对话接到同一串上下文里。
  */
-export function newConversationId() {
-  return `cid-${randomUUID()}-lighthouse`
+export function newConversationId(agent = DEFAULT_AGENT) {
+  const a = AGENTS.includes(String(agent).toLowerCase()) ? String(agent).toLowerCase() : DEFAULT_AGENT
+  return `cid-${randomUUID()}-${a}`
 }

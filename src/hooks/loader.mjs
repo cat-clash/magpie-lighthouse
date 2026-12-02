@@ -62,6 +62,9 @@ import {
   TOOLS_BRIDGE,
   canonicalModelId,
   newConversationId,
+  agentFor,
+  chatUrlFor,
+  DEFAULT_AGENT,
 } from "../context.mjs"
 import { toUpstreamBody, trimTranscript } from "../body.mjs"
 import { collectCompletion, translateSse } from "../wire.mjs"
@@ -338,12 +341,12 @@ export function prepareChat(args = {}) {
 }
 
 /** 账号 → 上游会话（conversationId 必须形如 `cid-<uuid>-lighthouse`，SPEC §1.1）*/
-function sessionFor(sessions, key, sessionId) {
-  const mapKey = `${key}:${String(sessionId ?? "").trim() || "default"}`
+function sessionFor(sessions, key, sessionId, agent = DEFAULT_AGENT) {
+  const mapKey = `${key}:${String(agent)}:${String(sessionId ?? "").trim() || "default"}`
   let session = sessions.get(mapKey)
   if (!session) {
     if (sessions.size >= SESSION_CAP) sessions.clear()
-    session = { conversationId: newConversationId() }
+    session = { conversationId: newConversationId(agent) }
     sessions.set(mapKey, session)
   }
   return session
@@ -682,9 +685,13 @@ async function handleChat(args, creds, state) {
     return errorResponse(401, SIGN_IN_HINT, { code: "sign_in_required", signIn: "expired" })
   }
 
+  // agent 维度必须从**原始** model 解析：prepareChat 会把 cvm/kimi-k3 归一成
+  // TokenHub/kimi-k3（前缀被剥掉），之后再解析就永远只剩默认 agent 了。
+  const agent = agentFor(body.model)
   const prepared = prepareChat(body)
-  const session = sessionFor(state.sessions, cred.key, body.sessionID ?? body.session_id)
-  const upstream = buildUpstream(prepared, session, cred)
+  state.agent = agent
+  const session = sessionFor(state.sessions, cred.key, body.sessionID ?? body.session_id, agent)
+  const upstream = buildUpstream(prepared, session, cred, agent)
 
   const headers = {
     accept: "text/event-stream",
@@ -712,7 +719,8 @@ async function handleChat(args, creds, state) {
   const signal = state.signal ?? body.signal
   let res
   // cookie 链路必须带 skey 派生的 csrfCode（ref-orcaterm 的配方）；oauth 链路没有 skey，留空
-  const chatUrl = CHAT_URL.replace(
+  // URL 的 name= 段按本次请求的 agent 生成（LIGHTHOUSE_AGENT 或模型前缀，见 context.chatUrlFor）
+  const chatUrl = chatUrlFor(state.agent).replace(
     /csrfCode=[^&]*/,
     `csrfCode=${cred.kind === "cookie" ? csrfCode(cred.skey) : ""}`,
   )
@@ -910,6 +918,8 @@ export function loaderHook(input = {}, options = {}) {
     minIntervalMs,
     pacer: createPacer({ minIntervalMs, penaltyMs: PENALTY_MS }),
     sessions: new Map(),
+    // 本次请求打哪个产品线入口（agentFor 按 模型前缀/LIGHTHOUSE_AGENT 解析后挂上来）
+    agent: DEFAULT_AGENT,
   }
 
   return async (getAuth) => {
